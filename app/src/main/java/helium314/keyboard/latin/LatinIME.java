@@ -500,7 +500,10 @@ public class LatinIME extends InputMethodService implements
 
         loadSettings();
         mClipboardHistoryManager.onCreate();
-        mScreenshotClipboardObserver = new ScreenshotClipboardObserver(this, mClipboardHistoryManager::onScreenshotCaptured);
+        mScreenshotClipboardObserver = new ScreenshotClipboardObserver(this, screenshot -> {
+            mClipboardHistoryManager.onScreenshotCaptured(screenshot);
+            return kotlin.Unit.INSTANCE;
+        });
         mHandler.onCreate();
         mReceiver.register(this);
 
