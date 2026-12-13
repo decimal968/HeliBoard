@@ -1,0 +1,347 @@
+name: Build HeliUnexpected APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout HeliBoard fork
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Apply HeliUnexpected modules & saved settings
+        shell: bash
+        run: |
+          mkdir -p app/src/main/java/helium314/keyboard/keyboard/unexpected
+          mkdir -p app/src/main/java/helium314/keyboard/latin/clipboard
+          mkdir -p app/src/main/res/xml
+
+          cat << 'HELI_EOF' > app/src/main/java/helium314/keyboard/keyboard/unexpected/UnexpectedFeatureFlags.kt
+          package helium314.keyboard.keyboard.unexpected
+
+          /**
+           * Runtime preference flags mirroring your HeliUnexpected configuration.
+           * Target base repo: https://github.com/HeliBorg/HeliBoard
+           * Gesture & extra-key spec: https://github.com/Julow/Unexpected-Keyboard
+           */
+          data class UnexpectedFeatureFlags(
+              // Unexpected "Add keys to the keyboard" toggles
+              val numberRow: Boolean = true,
+              val cornerSymbols: Boolean = true,
+              val ctrlKey: Boolean = true,
+              val fnKey: Boolean = true,
+              val arrowDpad: Boolean = true,
+              val escCorner: Boolean = true,
+              val tabCorner: Boolean = true,
+              val altKey: Boolean = false,
+              val metaKey: Boolean = false,
+              val copyPasteCorners: Boolean = true,
+              val forwardDeleteCorner: Boolean = true,
+              val deadKeys: Boolean = false,
+              val spacebarArrows: Boolean = true,
+              val fKeysRow: Boolean = false,
+              // HeliBoard / Gboard smoothness & resize toggles
+              val showSuggestionStrip: Boolean = true,
+              val autoCorrect: Boolean = true,
+              val autoCapitalize: Boolean = true,
+              val doubleSpacePeriod: Boolean = true,
+              val nextWordPrediction: Boolean = true,
+              val glideTyping: Boolean = true,
+              val spacebarCursorSlide: Boolean = true,
+              val backspaceSwipeDelete: Boolean = true,
+              val autoScreenshotSuggest: Boolean = true,
+              val keyboardHeightScale: Float = 1.00f,
+              val bottomPaddingDp: Int = 4,
+              val oneHandedMode: String = "off",
+              val cornerSwipeDeadzoneDp: Float = 16f,
+          )
+          HELI_EOF
+
+          cat << 'HELI_EOF' > app/src/main/java/helium314/keyboard/keyboard/unexpected/CornerSwipePointerTracker.kt
+          package helium314.keyboard.keyboard.unexpected
+
+          import android.content.res.Resources
+          import kotlin.math.hypot
+
+          enum class CornerDirection { CENTER, NW, NE, SW, SE }
+
+          class CornerSwipePointerTracker(
+              private val density: Float = Resources.getSystem().displayMetrics.density,
+              private val swipeThresholdDp: Float = 16f,
+          ) {
+              private val thresholdPx: Float get() = swipeThresholdDp * density
+              private val downCoords = HashMap<Int, Pair<Float, Float>>()
+
+              fun onPointerDown(pointerId: Int, x: Float, y: Float) {
+                  downCoords[pointerId] = x to y
+              }
+
+              /**
+               * Only resolves a corner swipe when the user did NOT glide across multiple keys,
+               * preserving HeliBoard's smooth Gboard-style glide typing.
+               */
+              fun resolveCorner(
+                  pointerId: Int,
+                  currentX: Float,
+                  currentY: Float,
+                  crossedIntoOtherKey: Boolean,
+                  glideTypingEnabled: Boolean,
+              ): CornerDirection {
+                  if (crossedIntoOtherKey && glideTypingEnabled) return CornerDirection.CENTER
+                  val (startX, startY) = downCoords[pointerId] ?: return CornerDirection.CENTER
+                  val dx = currentX - startX
+                  val dy = currentY - startY
+                  if (hypot(dx.toDouble(), dy.toDouble()) < thresholdPx) return CornerDirection.CENTER
+                  return when {
+                      dx < 0f && dy < 0f -> CornerDirection.NW
+                      dx >= 0f && dy < 0f -> CornerDirection.NE
+                      dx < 0f && dy >= 0f -> CornerDirection.SW
+                      else -> CornerDirection.SE
+                  }
+              }
+
+              fun onPointerUp(pointerId: Int) {
+                  downCoords.remove(pointerId)
+              }
+          }
+          HELI_EOF
+
+          cat << 'HELI_EOF' > app/src/main/java/helium314/keyboard/latin/clipboard/ScreenshotClipboardObserver.kt
+          package helium314.keyboard.latin.clipboard
+
+          import android.content.ClipDescription
+          import android.content.ContentResolver
+          import android.content.Context
+          import android.database.ContentObserver
+          import android.net.Uri
+          import android.os.Build
+          import android.os.Handler
+          import android.os.Looper
+          import android.provider.MediaStore
+          import android.view.inputmethod.EditorInfo
+          import android.view.inputmethod.InputConnection
+          import androidx.core.view.inputmethod.EditorInfoCompat
+          import androidx.core.view.inputmethod.InputConnectionCompat
+          import androidx.core.view.inputmethod.InputContentInfoCompat
+
+          data class ScreenshotClip(
+              val uri: Uri,
+              val displayName: String,
+              val mimeType: String,
+              val dateAddedSec: Long,
+          )
+
+          class ScreenshotClipboardObserver(
+              context: Context,
+              private val onScreenshotCaptured: (ScreenshotClip) -> Unit,
+          ) {
+              private val resolver: ContentResolver = context.contentResolver
+              private var lastObservedId: Long = -1L
+
+              private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                  override fun onChange(selfChange: Boolean, uri: Uri?) {
+                      super.onChange(selfChange, uri)
+                      queryLatestScreenshot()?.let(onScreenshotCaptured)
+                  }
+              }
+
+              fun register() {
+                  resolver.registerContentObserver(
+                      MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                      true,
+                      observer,
+                  )
+              }
+
+              fun unregister() = resolver.unregisterContentObserver(observer)
+
+              private fun queryLatestScreenshot(): ScreenshotClip? {
+                  val projection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                      arrayOf(
+                          MediaStore.Images.Media._ID,
+                          MediaStore.Images.Media.DISPLAY_NAME,
+                          MediaStore.Images.Media.MIME_TYPE,
+                          MediaStore.Images.Media.DATE_ADDED,
+                          MediaStore.Images.Media.RELATIVE_PATH,
+                      )
+                  } else {
+                      arrayOf(
+                          MediaStore.Images.Media._ID,
+                          MediaStore.Images.Media.DISPLAY_NAME,
+                          MediaStore.Images.Media.MIME_TYPE,
+                          MediaStore.Images.Media.DATE_ADDED,
+                      )
+                  }
+                  resolver.query(
+                      MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                      projection,
+                      null,
+                      null,
+                      "${MediaStore.Images.Media.DATE_ADDED} DESC",
+                  )?.use { cursor ->
+                      if (!cursor.moveToFirst()) return null
+                      val id = cursor.getLong(0)
+                      val name = cursor.getString(1) ?: return null
+                      val mime = cursor.getString(2) ?: "image/png"
+                      val added = cursor.getLong(3)
+                      val relPath = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && cursor.columnCount > 4) {
+                          cursor.getString(4) ?: ""
+                      } else {
+                          ""
+                      }
+                      val isShot = relPath.contains("Screenshot", ignoreCase = true) ||
+                          name.contains("Screenshot", ignoreCase = true)
+                      if (!isShot || id == lastObservedId) return null
+                      lastObservedId = id
+                      val uri = Uri.withAppendedPath(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id.toString())
+                      return ScreenshotClip(uri, name, mime, added)
+                  }
+                  return null
+              }
+
+              companion object {
+                  fun isImageSupported(editorInfo: EditorInfo?, mimeType: String): Boolean {
+                      if (editorInfo == null) return false
+                      return EditorInfoCompat.getContentMimeTypes(editorInfo).any { supported ->
+                          ClipDescription.compareMimeTypes(mimeType, supported)
+                      }
+                  }
+
+                  fun commitScreenshot(
+                      ic: InputConnection?,
+                      editorInfo: EditorInfo?,
+                      clip: ScreenshotClip,
+                  ): Boolean {
+                      if (ic == null || editorInfo == null || !isImageSupported(editorInfo, clip.mimeType)) {
+                          return false
+                      }
+                      val info = InputContentInfoCompat(
+                          clip.uri,
+                          ClipDescription(clip.displayName, arrayOf(clip.mimeType)),
+                          null,
+                      )
+                      val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
+                          InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION
+                      } else 0
+                      return InputConnectionCompat.commitContent(ic, editorInfo, info, flags, null)
+                  }
+              }
+          }
+          HELI_EOF
+
+          cat << 'HELI_EOF' > app/src/main/res/xml/clipboard_image_paths.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <paths>
+              <cache-path name="clipboard_images" path="clipboard_images/" />
+              <external-path name="screenshots" path="Pictures/Screenshots/" />
+          </paths>
+          HELI_EOF
+
+          cat << 'HELI_EOF' > app/src/main/res/xml/heli_unexpected_layout.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <keyboard name="HeliUnexpected Custom" script="latin">
+            <row id="row-num">
+              <key c="1" />
+              <key c="2" />
+              <key c="3" />
+              <key c="4" />
+              <key c="5" />
+              <key c="6" />
+              <key c="7" />
+              <key c="8" />
+              <key c="9" />
+              <key c="0" />
+            </row>
+            <row id="row-top">
+              <key c="q" se="Esc" />
+              <key c="w" nw="~" sw="@" />
+              <key c="e" nw="!" sw="#" />
+              <key c="r" sw="$" />
+              <key c="t" sw="%" />
+              <key c="y" sw="^" />
+              <key c="u" sw="&amp;" />
+              <key c="i" sw="*" />
+              <key c="o" sw="(" se=")" />
+              <key c="p" />
+            </row>
+            <row id="row-home">
+              <key c="a" nw="Tab" ne="`" />
+              <key c="s" />
+              <key c="d" />
+              <key c="f" />
+              <key c="g" sw="_" se="-" />
+              <key c="h" ne="=" sw="+" />
+              <key c="j" sw="{" se="}" />
+              <key c="k" sw="[" se="]" />
+              <key c="l" nw="|" sw="\" />
+            </row>
+            <row id="row-bottom">
+              <key c="⇧" width="1.45" />
+              <key c="z" />
+              <key c="x" />
+              <key c="c" ne="&lt;" se="Copy" />
+              <key c="v" ne="&gt;" se="Paste" />
+              <key c="b" ne="?" sw="/" />
+              <key c="n" ne=":" sw=";" />
+              <key c="m" ne="&quot;" sw="'" />
+              <key c="⌫" ne="Del" width="1.45" />
+            </row>
+            <row id="row-action">
+              <key c="Ctrl" sw="Clip" se="123+" width="1.35" />
+              <key c="Fn" sw="☺" se="⚙" width="1.1" />
+              <key c="Space" width="3.8" />
+              <key c="◎" width="1.25" />
+              <key c="↵" nw="Mic" width="1.5" />
+            </row>
+          </keyboard>
+          HELI_EOF
+
+          python3 - << 'PY_EOF'
+          from pathlib import Path
+          manifest = Path("app/src/main/AndroidManifest.xml")
+          text = manifest.read_text(encoding="utf-8")
+          if "READ_MEDIA_IMAGES" not in text:
+              perms = (
+                  '    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />\n'
+                  '    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />\n'
+              )
+              text = text.replace("<application", perms + "    <application", 1)
+          if "clipboard.fileprovider" not in text:
+              provider = (
+                  '        <provider\n'
+                  '            android:name="androidx.core.content.FileProvider"\n'
+                  '            android:authorities="${applicationId}.clipboard.fileprovider"\n'
+                  '            android:exported="false"\n'
+                  '            android:grantUriPermissions="true">\n'
+                  '            <meta-data\n'
+                  '                android:name="android.support.FILE_PROVIDER_PATHS"\n'
+                  '                android:resource="@xml/clipboard_image_paths" />\n'
+                  '        </provider>\n'
+              )
+              text = text.replace("</application>", provider + "    </application>", 1)
+          manifest.write_text(text, encoding="utf-8")
+          PY_EOF
+
+      - name: Build Debug APK
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK for Phone Download
+        uses: actions/upload-artifact@v4
+        with:
+          name: HeliUnexpected-APK
+          path: app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
