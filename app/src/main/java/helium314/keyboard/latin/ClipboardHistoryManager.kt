@@ -66,7 +66,7 @@ class ClipboardHistoryManager(
     fun onScreenshotCaptured(screenshot: ScreenshotClip) {
         screenshotClip = screenshot
         latinIME.mKeyboardSwitcher.refreshScreenshotSuggestion()
-        latinIME.runOnUiThread { latinIME.setNeutralSuggestionStrip() }
+        latinIME.setNeutralSuggestionStrip()
     }
 
     fun hasScreenshotSuggestion() = screenshotClip != null
