@@ -1,11 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package helium314.keyboard.settings.screens
 
+import android.Manifest
 import android.content.Context
+import android.os.Build
 import android.media.AudioManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.edit
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
@@ -14,6 +23,7 @@ import helium314.keyboard.keyboard.KeyboardSwitcher
 import helium314.keyboard.latin.AudioAndHapticFeedbackManager
 import helium314.keyboard.latin.R
 import helium314.keyboard.latin.database.ClipboardDao
+import helium314.keyboard.latin.permissions.PermissionsUtil
 import helium314.keyboard.latin.settings.Defaults
 import helium314.keyboard.latin.settings.Settings
 import helium314.keyboard.latin.utils.Log
@@ -32,6 +42,7 @@ import helium314.keyboard.latin.utils.Theme
 import helium314.keyboard.settings.initPreview
 import helium314.keyboard.settings.preferences.SwitchPreferenceWithEmojiDictWarning
 import helium314.keyboard.latin.utils.previewDark
+import helium314.keyboard.keyboard.unexpected.UnexpectedFeatureFlags
 
 @Composable
 fun PreferencesScreen(
@@ -63,7 +74,6 @@ fun PreferencesScreen(
         Settings.PREF_SAVE_SUBTYPE_PER_APP,
         Settings.PREF_SHOW_EMOJI_DESCRIPTIONS,
         R.string.settings_category_additional_keys,
-        Settings.PREF_SHOW_NUMBER_ROW,
         if (SubtypeSettings.getEnabledSubtypes(true).any { it.locale().language in localesWithLocalizedNumberRow })
             Settings.PREF_LOCALIZED_NUMBER_ROW else null,
         if (prefs.getBoolean(Settings.PREF_SHOW_HINTS, Defaults.PREF_SHOW_HINTS)
@@ -74,8 +84,32 @@ fun PreferencesScreen(
         Settings.PREF_SHOW_LANGUAGE_SWITCH_KEY,
         Settings.PREF_LANGUAGE_SWITCH_KEY,
         Settings.PREF_SHOW_EMOJI_KEY,
-        Settings.PREF_SHOW_DPAD_KEY,
         Settings.PREF_REMOVE_REDUNDANT_POPUPS,
+        R.string.settings_category_unexpected_extra_keys,
+        Settings.PREF_SHOW_NUMBER_ROW,
+        UnexpectedFeatureFlags.PREF_CORNER_SYMBOLS,
+        UnexpectedFeatureFlags.PREF_CTRL_KEY,
+        UnexpectedFeatureFlags.PREF_FN_KEY,
+        Settings.PREF_SHOW_DPAD_KEY,
+        UnexpectedFeatureFlags.PREF_ESC_CORNER,
+        UnexpectedFeatureFlags.PREF_TAB_CORNER,
+        UnexpectedFeatureFlags.PREF_MIC_CORNER,
+        UnexpectedFeatureFlags.PREF_ALT_KEY,
+        UnexpectedFeatureFlags.PREF_META_KEY,
+        UnexpectedFeatureFlags.PREF_COPY_PASTE_CORNERS,
+        UnexpectedFeatureFlags.PREF_FORWARD_DELETE_CORNER,
+        UnexpectedFeatureFlags.PREF_DEAD_KEYS,
+        UnexpectedFeatureFlags.PREF_SPACEBAR_ARROWS,
+        UnexpectedFeatureFlags.PREF_F_KEYS_ROW,
+        UnexpectedFeatureFlags.PREF_SHOW_SUGGESTION_STRIP,
+        Settings.PREF_AUTO_CORRECTION,
+        Settings.PREF_AUTO_CAP,
+        Settings.PREF_KEY_USE_DOUBLE_SPACE_PERIOD,
+        Settings.PREF_BIGRAM_PREDICTIONS,
+        Settings.PREF_GESTURE_INPUT,
+        UnexpectedFeatureFlags.PREF_SPACEBAR_CURSOR_SLIDE,
+        UnexpectedFeatureFlags.PREF_BACKSPACE_SWIPE_DELETE,
+        UnexpectedFeatureFlags.PREF_AUTO_SCREENSHOT_SUGGEST,
         R.string.settings_category_clipboard_history,
         Settings.PREF_ENABLE_CLIPBOARD_HISTORY,
         if (clipboardHistoryEnabled) Settings.PREF_CLIPBOARD_HISTORY_RETENTION_TIME else null,
@@ -167,6 +201,84 @@ fun createPreferencesSettings(context: Context) = listOf(
         R.string.remove_redundant_popups, R.string.remove_redundant_popups_summary)
     {
         SwitchPreference(it, Defaults.PREF_REMOVE_REDUNDANT_POPUPS) { KeyboardSwitcher.getInstance().setThemeNeedsReload() }
+    },
+    Setting(context, UnexpectedFeatureFlags.PREF_CORNER_SYMBOLS, R.string.unexpected_corner_symbols) {
+        SwitchPreference(it, true) { KeyboardSwitcher.getInstance().reloadKeyboard() }
+    },
+    Setting(context, UnexpectedFeatureFlags.PREF_CTRL_KEY, R.string.unexpected_ctrl_key) {
+        SwitchPreference(it, true) { KeyboardSwitcher.getInstance().reloadKeyboard() }
+    },
+    Setting(context, UnexpectedFeatureFlags.PREF_FN_KEY, R.string.unexpected_fn_key) {
+        SwitchPreference(it, true) { KeyboardSwitcher.getInstance().reloadKeyboard() }
+    },
+    Setting(context, UnexpectedFeatureFlags.PREF_ESC_CORNER, R.string.unexpected_esc_corner) {
+        SwitchPreference(it, true) { KeyboardSwitcher.getInstance().reloadKeyboard() }
+    },
+    Setting(context, UnexpectedFeatureFlags.PREF_TAB_CORNER, R.string.unexpected_tab_corner) {
+        SwitchPreference(it, true) { KeyboardSwitcher.getInstance().reloadKeyboard() }
+    },
+    Setting(context, UnexpectedFeatureFlags.PREF_MIC_CORNER, R.string.unexpected_mic_corner) {
+        SwitchPreference(it, true) { KeyboardSwitcher.getInstance().reloadKeyboard() }
+    },
+    Setting(context, UnexpectedFeatureFlags.PREF_ALT_KEY, R.string.unexpected_alt_key) {
+        SwitchPreference(it, false) { KeyboardSwitcher.getInstance().reloadKeyboard() }
+    },
+    Setting(context, UnexpectedFeatureFlags.PREF_META_KEY, R.string.unexpected_meta_key) {
+        SwitchPreference(it, false) { KeyboardSwitcher.getInstance().reloadKeyboard() }
+    },
+    Setting(context, UnexpectedFeatureFlags.PREF_COPY_PASTE_CORNERS, R.string.unexpected_copy_paste_corners) {
+        SwitchPreference(it, true) { KeyboardSwitcher.getInstance().reloadKeyboard() }
+    },
+    Setting(context, UnexpectedFeatureFlags.PREF_FORWARD_DELETE_CORNER, R.string.unexpected_forward_delete_corner) {
+        SwitchPreference(it, true) { KeyboardSwitcher.getInstance().reloadKeyboard() }
+    },
+    Setting(context, UnexpectedFeatureFlags.PREF_DEAD_KEYS, R.string.unexpected_dead_keys) {
+        SwitchPreference(it, false) { KeyboardSwitcher.getInstance().reloadKeyboard() }
+    },
+    Setting(context, UnexpectedFeatureFlags.PREF_SPACEBAR_ARROWS, R.string.unexpected_spacebar_arrows) {
+        SwitchPreference(it, true) { KeyboardSwitcher.getInstance().reloadKeyboard() }
+    },
+    Setting(context, UnexpectedFeatureFlags.PREF_F_KEYS_ROW, R.string.unexpected_f_keys_row) {
+        SwitchPreference(it, false) { KeyboardSwitcher.getInstance().reloadKeyboard() }
+    },
+    Setting(context, UnexpectedFeatureFlags.PREF_SHOW_SUGGESTION_STRIP, R.string.unexpected_show_suggestion_strip) {
+        SwitchPreference(it, true) { KeyboardSwitcher.getInstance().reloadKeyboard() }
+    },
+    Setting(context, UnexpectedFeatureFlags.PREF_SPACEBAR_CURSOR_SLIDE, R.string.unexpected_spacebar_cursor_slide) {
+        SwitchPreference(it, true) { KeyboardSwitcher.getInstance().reloadKeyboard() }
+    },
+    Setting(context, UnexpectedFeatureFlags.PREF_BACKSPACE_SWIPE_DELETE, R.string.unexpected_backspace_swipe_delete) {
+        SwitchPreference(it, true) { KeyboardSwitcher.getInstance().reloadKeyboard() }
+    },
+    Setting(context, UnexpectedFeatureFlags.PREF_AUTO_SCREENSHOT_SUGGEST, R.string.unexpected_auto_screenshot_suggest) { setting ->
+        val activity = LocalContext.current.getActivity()
+        if (activity == null) {
+            SwitchPreference(setting, true)
+        } else {
+            val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+                Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE
+            var granted by remember {
+                mutableStateOf(PermissionsUtil.checkAllPermissionsGranted(activity, permission))
+            }
+            val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+                granted = allowed
+                if (allowed) {
+                    activity.prefs().edit { putBoolean(setting.key, true) }
+                    KeyboardSwitcher.getInstance().reloadKeyboard()
+                }
+            }
+            SwitchPreference(
+                setting,
+                true,
+                allowCheckedChange = { enabled ->
+                    if (enabled && !granted) {
+                        launcher.launch(permission)
+                        false
+                    } else true
+                },
+                onCheckedChange = { KeyboardSwitcher.getInstance().reloadKeyboard() }
+            )
+        }
     },
     Setting(context, Settings.PREF_ENABLE_CLIPBOARD_HISTORY,
         R.string.enable_clipboard_history, R.string.enable_clipboard_history_summary)

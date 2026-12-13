@@ -29,6 +29,10 @@ import helium314.keyboard.keyboard.internal.PointerTrackerQueue;
 import helium314.keyboard.keyboard.internal.TimerProxy;
 import helium314.keyboard.keyboard.internal.TypingTimeRecorder;
 import helium314.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode;
+import helium314.keyboard.keyboard.unexpected.CornerDirection;
+import helium314.keyboard.keyboard.unexpected.CornerKey;
+import helium314.keyboard.keyboard.unexpected.CornerSwipePointerTracker;
+import helium314.keyboard.keyboard.unexpected.UnexpectedFeatureFlags;
 import helium314.keyboard.latin.R;
 import helium314.keyboard.latin.common.Constants;
 import helium314.keyboard.latin.common.CoordinateUtils;
@@ -173,6 +177,10 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
 
     // Touchpad mode for cursor control
     private final TouchpadHandler mTouchpadHandler = new TouchpadHandler();
+    private final CornerSwipePointerTracker mCornerSwipePointerTracker = new CornerSwipePointerTracker();
+    private UnexpectedFeatureFlags mCornerFeatureFlags;
+    private Key mCornerStartKey;
+    private boolean mCornerSwipeCrossedKey;
 
     private final BatchInputArbiter mBatchInputArbiter;
     private final GestureStrokeDrawingPoints mGestureStrokeDrawingPoints;
@@ -707,6 +715,9 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
 
     private void onDownEventInternal(final int x, final int y, final long eventTime) {
         Key key = onDownKey(x, y, eventTime);
+        mCornerFeatureFlags = UnexpectedFeatureFlags.Companion.from(Settings.getCurrentContext());
+        mCornerStartKey = key;
+        mCornerSwipeCrossedKey = false;
         // Key selection by dragging finger is allowed when 1) key selection by dragging finger is
         // enabled by configuration, 2) this pointer starts dragging from modifier key, or 3) this
         // pointer's KeyDetector always allows key selection by dragging finger, such as
@@ -768,7 +779,8 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
         return switch (code) {
             case Constants.CODE_SPACE -> sv.mSpaceSwipeHorizontal != KeyboardActionListener.SwipeAction.NONE
                     || sv.mSpaceSwipeVertical != KeyboardActionListener.SwipeAction.NONE;
-            case KeyCode.DELETE -> sv.mDeleteSwipe > 0;
+            case KeyCode.DELETE -> sv.mDeleteSwipe > 0
+                    && UnexpectedFeatureFlags.Companion.from(Settings.getCurrentContext()).getBackspaceSwipeDelete();
             default -> false;
         };
     }
@@ -940,6 +952,22 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
 
     private void onKeySwipe(final int code, final int x, final int y, final long eventTime) {
         final SettingsValues sv = Settings.getValues();
+        final UnexpectedFeatureFlags featureFlags = mCornerFeatureFlags != null
+                ? mCornerFeatureFlags
+                : UnexpectedFeatureFlags.Companion.from(Settings.getCurrentContext());
+        if (code == Constants.CODE_SPACE && featureFlags.getSpacebarArrows()
+                && abs(x - mStartX) >= featureFlags.getSwipeDeadzonePx() / 2
+                && abs(y - mStartY) >= featureFlags.getSwipeDeadzonePx() / 2
+                && mCornerSwipePointerTracker.direction(mStartX, mStartY, x, y,
+                        featureFlags.getSwipeDeadzonePx()) != null) {
+            return;
+        }
+        if (code == KeyCode.DELETE && mCornerStartKey != null
+                && mCornerSwipePointerTracker.direction(mStartX, mStartY, x, y,
+                        featureFlags.getSwipeDeadzonePx()) == CornerDirection.NE
+                && mCornerSwipePointerTracker.keyFor(mCornerStartKey, CornerDirection.NE, featureFlags) != null) {
+            return;
+        }
         final int fastTypingTimeout = 2 * sv.mKeyLongpressTimeout / 3;
         // we don't want keyswipes to start immediately if the user is fast-typing,
         // see https://github.com/openboard-team/openboard/issues/411
@@ -970,6 +998,9 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
             // Horizontal movement
             int stepsX = dX / sPointerStep;
             if (stepsX != 0 && !mInVerticalSwipe) {
+                if (sv.mSpaceSwipeHorizontal == KeyboardActionListener.SwipeAction.MOVE_CURSOR
+                        && !featureFlags.getSpacebarCursorSlide())
+                    return;
                 if (!mInHorizontalSwipe) {
                     sTimerProxy.cancelKeyTimersOf(this);
                     mInHorizontalSwipe = true;
@@ -994,6 +1025,12 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
 
     private void onMoveEventInternal(final int x, final int y, final long eventTime) {
         final Key oldKey = mCurrentKey;
+        if (mCornerStartKey != null) {
+            final Key touchedKey = mKeyDetector.detectHitKey(x, y);
+            if (touchedKey != null && touchedKey != mCornerStartKey) {
+                mCornerSwipeCrossedKey = true;
+            }
+        }
 
         // todo (later): move key swipe stuff to KeyboardActionListener (and finally extend it)
         if (mKeySwipeAllowed) {
@@ -1099,21 +1136,6 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
             return;
         }
 
-        if (mKeySwipeAllowed) {
-            mKeySwipeAllowed = false;
-            sInKeySwipe = false;
-
-            // Touchpad mode
-            mTouchpadHandler.disableTouchpadMode();
-
-            if (mInHorizontalSwipe || mInVerticalSwipe) {
-                mInHorizontalSwipe = false;
-                mInVerticalSwipe = false;
-                sListener.onEndSpaceSwipe();
-                return;
-            }
-        }
-
         if (sInGesture) {
             if (currentKey != null) {
                 callListenerOnRelease(currentKey, currentKey.getCode(), true);
@@ -1133,7 +1155,51 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
                 && (currentKey.getCode() == currentRepeatingKeyCode) && !isInDraggingFinger) {
             return;
         }
+        final UnexpectedFeatureFlags featureFlags = mCornerFeatureFlags != null
+                ? mCornerFeatureFlags
+                : UnexpectedFeatureFlags.Companion.from(Settings.getCurrentContext());
+        final CornerDirection cornerDirection = mCornerStartKey != null
+                && mCornerStartKey == currentKey && !mCornerSwipeCrossedKey
+                ? mCornerSwipePointerTracker.direction(mStartX, mStartY, x, y,
+                        featureFlags.getSwipeDeadzonePx())
+                : null;
+        final CornerKey cornerKey = cornerDirection == null ? null
+                : mCornerSwipePointerTracker.keyFor(mCornerStartKey, cornerDirection, featureFlags);
+        if (cornerKey != null) {
+            if (mKeySwipeAllowed) {
+                mKeySwipeAllowed = false;
+                sInKeySwipe = false;
+                mTouchpadHandler.disableTouchpadMode();
+                if (mInHorizontalSwipe || mInVerticalSwipe) {
+                    mInHorizontalSwipe = false;
+                    mInVerticalSwipe = false;
+                    sListener.onEndSpaceSwipe();
+                }
+            }
+            sListener.onCodeInput(cornerKey.getCode(), x, y, false);
+            callListenerOnRelease(currentKey, currentKey.getCode(), false);
+            mCornerStartKey = null;
+            mCornerFeatureFlags = null;
+            return;
+        }
+
+        if (mKeySwipeAllowed) {
+            mKeySwipeAllowed = false;
+            sInKeySwipe = false;
+
+            // Touchpad mode
+            mTouchpadHandler.disableTouchpadMode();
+
+            if (mInHorizontalSwipe || mInVerticalSwipe) {
+                mInHorizontalSwipe = false;
+                mInVerticalSwipe = false;
+                sListener.onEndSpaceSwipe();
+                return;
+            }
+        }
         detectAndSendKey(currentKey, mKeyX, mKeyY, eventTime);
+        mCornerStartKey = null;
+        mCornerFeatureFlags = null;
         if (isInSlidingKeyInput) {
             callListenerOnFinishSlidingInput();
         }

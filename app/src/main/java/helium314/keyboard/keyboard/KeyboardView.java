@@ -31,6 +31,10 @@ import helium314.keyboard.keyboard.emoji.EmojiPageKeyboardView;
 import helium314.keyboard.keyboard.internal.KeyDrawParams;
 import helium314.keyboard.keyboard.internal.KeyVisualAttributes;
 import helium314.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode;
+import helium314.keyboard.keyboard.unexpected.CornerDirection;
+import helium314.keyboard.keyboard.unexpected.CornerKey;
+import helium314.keyboard.keyboard.unexpected.CornerSwipePointerTracker;
+import helium314.keyboard.keyboard.unexpected.UnexpectedFeatureFlags;
 import helium314.keyboard.latin.R;
 import helium314.keyboard.latin.common.ColorType;
 import helium314.keyboard.latin.common.Colors;
@@ -98,6 +102,7 @@ public class KeyboardView extends View {
     @NonNull
     private final Paint mPaint = new Paint();
     private final Paint.FontMetrics mFontMetrics = new Paint.FontMetrics();
+    private final CornerSwipePointerTracker mCornerSwipePointerTracker = new CornerSwipePointerTracker();
 
     public KeyboardView(final Context context, final AttributeSet attrs) {
         this(context, attrs, R.attr.keyboardViewStyle);
@@ -545,6 +550,40 @@ public class KeyboardView extends View {
             setKeyIconColor(key, icon, keyboard);
             drawIcon(canvas, icon, iconX, iconY, iconWidth, iconHeight);
         }
+        drawUnexpectedCornerLegends(key, canvas, paint, params, keyWidth, keyHeight);
+    }
+
+    private void drawUnexpectedCornerLegends(@NonNull final Key key, @NonNull final Canvas canvas,
+            @NonNull final Paint paint, @NonNull final KeyDrawParams params,
+            final int keyWidth, final int keyHeight) {
+        final UnexpectedFeatureFlags flags = UnexpectedFeatureFlags.Companion.from(getContext());
+        final java.util.List<kotlin.Pair<CornerDirection, CornerKey>> corners =
+                mCornerSwipePointerTracker.cornersFor(key, flags);
+        if (corners.isEmpty()) return;
+
+        final float oldTextSize = paint.getTextSize();
+        final int oldColor = paint.getColor();
+        final Align oldAlign = paint.getTextAlign();
+        final Typeface oldTypeface = paint.getTypeface();
+        paint.setTextSize(Math.max(8f, params.mHintLabelSize * mHintFontSizeMultiplier));
+        paint.setColor(key.selectHintTextColor(params));
+        paint.setTextAlign(Align.CENTER);
+        paint.setTypeface(Typeface.DEFAULT_BOLD);
+        for (kotlin.Pair<CornerDirection, CornerKey> corner : corners) {
+            final float x = switch (corner.getFirst()) {
+                case NW, SW -> keyWidth * 0.20f;
+                case NE, SE -> keyWidth * 0.80f;
+            };
+            final float y = switch (corner.getFirst()) {
+                case NW, NE -> keyHeight * 0.22f;
+                case SW, SE -> keyHeight * 0.90f;
+            };
+            canvas.drawText(corner.getSecond().getLabel(), x, y, paint);
+        }
+        paint.setTextSize(oldTextSize);
+        paint.setColor(oldColor);
+        paint.setTextAlign(oldAlign);
+        paint.setTypeface(oldTypeface);
     }
 
     // Draw popup hint "..." at the center or bottom right corner of the key, depending on style.

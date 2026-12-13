@@ -27,6 +27,8 @@ import helium314.keyboard.latin.common.ColorType
 import helium314.keyboard.latin.common.Constants
 import helium314.keyboard.latin.common.isValidNumber
 import helium314.keyboard.latin.database.ClipboardDao
+import helium314.keyboard.latin.clipboard.ScreenshotClip
+import helium314.keyboard.latin.clipboard.ScreenshotClipboardObserver
 import helium314.keyboard.latin.databinding.ClipboardSuggestionBinding
 import helium314.keyboard.latin.settings.Defaults
 import helium314.keyboard.latin.settings.Settings
@@ -34,6 +36,7 @@ import helium314.keyboard.latin.utils.InputTypeUtils
 import helium314.keyboard.latin.utils.Log
 import helium314.keyboard.latin.utils.ToolbarKey
 import helium314.keyboard.latin.utils.prefs
+import helium314.keyboard.keyboard.unexpected.UnexpectedFeatureFlags
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -46,6 +49,7 @@ class ClipboardHistoryManager(
     private var clipboardSuggestionView: View? = null
     private var clipboardDao: ClipboardDao? = null
     private var tempPrimaryClip = false
+    private var screenshotClip: ScreenshotClip? = null
 
     fun onCreate() {
         clipboardManager = latinIME.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -57,6 +61,61 @@ class ClipboardHistoryManager(
 
     fun onDestroy() {
         clipboardManager.removePrimaryClipChangedListener(this)
+    }
+
+    fun onScreenshotCaptured(screenshot: ScreenshotClip) {
+        screenshotClip = screenshot
+        latinIME.mKeyboardSwitcher.refreshScreenshotSuggestion()
+        latinIME.setNeutralSuggestionStrip()
+    }
+
+    fun hasScreenshotSuggestion() = screenshotClip != null
+
+    fun commitScreenshotSuggestion(editorInfo: EditorInfo?): Boolean {
+        val screenshot = screenshotClip ?: return false
+        val committed = ScreenshotClipboardObserver.commitScreenshot(
+            latinIME.currentInputConnection, editorInfo, screenshot
+        )
+        if (committed) screenshotClip = null
+        return committed
+    }
+
+    fun getScreenshotSuggestionView(editorInfo: EditorInfo?, parent: ViewGroup?): View? {
+        if (!UnexpectedFeatureFlags.from(latinIME).autoScreenshotSuggest) return null
+        val screenshot = screenshotClip ?: return null
+        if (parent == null || !ScreenshotClipboardObserver.isImageSupported(editorInfo, screenshot.mimeType))
+            return null
+        val binding = ClipboardSuggestionBinding.inflate(LayoutInflater.from(latinIME), parent, false)
+        val textView = binding.clipboardSuggestionText
+        KeyboardTypeface.applyToTextView(textView)
+        textView.text = latinIME.getString(R.string.screenshot_suggestion)
+        textView.setTextColor(latinIME.mSettings.current.mColors.get(ColorType.KEY_TEXT))
+        val imageView = binding.clipboardSuggestionImage
+        imageView.isVisible = true
+        try {
+            imageView.setImageURI(screenshot.uri)
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Permission denied while displaying screenshot suggestion", e)
+            return null
+        }
+        val onClick = View.OnClickListener {
+            if (commitScreenshotSuggestion(editorInfo)) {
+                binding.root.isGone = true
+                AudioAndHapticFeedbackManager.getInstance()
+                    .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, it, HapticEvent.KEY_PRESS)
+            }
+        }
+        textView.setOnClickListener(onClick)
+        imageView.setOnClickListener(onClick)
+        binding.clipboardSuggestionClose.setOnClickListener {
+            screenshotClip = null
+            binding.root.isGone = true
+            latinIME.setNeutralSuggestionStrip()
+        }
+        latinIME.mSettings.current.mColors.setBackground(
+            binding.root, ColorType.CLIPBOARD_SUGGESTION_BACKGROUND
+        )
+        return binding.root
     }
 
     override fun onPrimaryClipChanged() {
