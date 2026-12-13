@@ -52,6 +52,25 @@
     <string name="settings_category_input">Input</string>
     <!-- Settings category title for Preference/Additional keys settings -->
     <string name="settings_category_additional_keys">Additional keys</string>
+    <string name="settings_category_unexpected_extra_keys">Unexpected Extra Keys</string>
+    <string name="unexpected_corner_symbols">Corner symbols</string>
+    <string name="unexpected_ctrl_key">Ctrl key</string>
+    <string name="unexpected_fn_key">Fn key</string>
+    <string name="unexpected_esc_corner">Escape corner</string>
+    <string name="unexpected_tab_corner">Tab corner</string>
+    <string name="unexpected_mic_corner">Microphone corner</string>
+    <string name="unexpected_alt_key">Alt key</string>
+    <string name="unexpected_meta_key">Meta key</string>
+    <string name="unexpected_copy_paste_corners">Copy and paste corners</string>
+    <string name="unexpected_forward_delete_corner">Forward delete corner</string>
+    <string name="unexpected_dead_keys">Dead-key corners</string>
+    <string name="unexpected_spacebar_arrows">Spacebar arrow keys</string>
+    <string name="unexpected_f_keys_row">Function-key row</string>
+    <string name="unexpected_show_suggestion_strip">Show suggestion strip</string>
+    <string name="unexpected_spacebar_cursor_slide">Spacebar cursor sliding</string>
+    <string name="unexpected_backspace_swipe_delete">Backspace swipe delete</string>
+    <string name="unexpected_auto_screenshot_suggest">Screenshot suggestions</string>
+    <string name="screenshot_suggestion">Paste screenshot</string>
     <!-- Settings category title for Preference/Additional keys settings -->
     <string name="settings_category_clipboard_history">Clipboard history</string>
     <!-- Settings category title for Text correction/Corrections -->

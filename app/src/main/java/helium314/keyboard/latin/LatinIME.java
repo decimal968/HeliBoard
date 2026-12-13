@@ -51,6 +51,7 @@ import helium314.keyboard.latin.common.InputPointers;
 import helium314.keyboard.latin.define.DebugFlags;
 import helium314.keyboard.latin.dictionary.history.UserHistoryDictUtils;
 import helium314.keyboard.latin.inputlogic.InputLogic;
+import helium314.keyboard.latin.clipboard.ScreenshotClipboardObserver;
 import helium314.keyboard.latin.settings.Settings;
 import helium314.keyboard.latin.settings.SettingsSubtype;
 import helium314.keyboard.latin.settings.SettingsValues;
@@ -137,6 +138,7 @@ public class LatinIME extends InputMethodService implements
     private GestureConsumer mGestureConsumer = GestureConsumer.NULL_GESTURE_CONSUMER;
 
     private final ClipboardHistoryManager mClipboardHistoryManager = new ClipboardHistoryManager(this);
+    private ScreenshotClipboardObserver mScreenshotClipboardObserver;
 
     public static final class UIHandler extends LeakGuardHandlerWrapper<LatinIME> {
         private static final int MSG_UPDATE_SHIFT_STATE = 0;
@@ -498,6 +500,7 @@ public class LatinIME extends InputMethodService implements
 
         loadSettings();
         mClipboardHistoryManager.onCreate();
+        mScreenshotClipboardObserver = new ScreenshotClipboardObserver(this, mClipboardHistoryManager::onScreenshotCaptured);
         mHandler.onCreate();
         mReceiver.register(this);
 
@@ -614,6 +617,10 @@ public class LatinIME extends InputMethodService implements
 
     @Override
     public void onDestroy() {
+        if (mScreenshotClipboardObserver != null) {
+            mScreenshotClipboardObserver.unregister();
+            mScreenshotClipboardObserver = null;
+        }
         mClipboardHistoryManager.onDestroy();
         mDictionaryFacilitator.closeDictionaries();
         mSettings.onDestroy();
@@ -805,6 +812,12 @@ public class LatinIME extends InputMethodService implements
             }
             return;
         }
+        if (mScreenshotClipboardObserver != null) {
+            if (helium314.keyboard.keyboard.unexpected.UnexpectedFeatureFlags.Companion.from(this).getAutoScreenshotSuggest())
+                mScreenshotClipboardObserver.register();
+            else
+                mScreenshotClipboardObserver.unregister();
+        }
         Log.i(TAG, (restarting ? "Res" : "S") +"tarting input. Cursor position = " + editorInfo.initialSelStart + "," + editorInfo.initialSelEnd);
         if (DebugFlags.DEBUG_ENABLED) {
             EditorInfoCompatUtils.INSTANCE.debugLog(editorInfo, TAG);
@@ -945,6 +958,9 @@ public class LatinIME extends InputMethodService implements
     void onFinishInputViewInternal(final boolean finishingInput) {
         super.onFinishInputView(finishingInput);
         Log.i(TAG, "onFinishInputView");
+        if (mScreenshotClipboardObserver != null) {
+            mScreenshotClipboardObserver.unregister();
+        }
         cleanupInternalStateForFinishInput();
     }
 
@@ -1373,6 +1389,12 @@ public class LatinIME extends InputMethodService implements
      */
     public boolean tryShowClipboardSuggestion() {
         if (!hasSuggestionStripView()) return false;
+        View screenshotView = mClipboardHistoryManager.getScreenshotSuggestionView(
+                getCurrentInputEditorInfo(), mSuggestionStripView);
+        if (screenshotView != null) {
+            mSuggestionStripView.setExternalSuggestionView(screenshotView, false);
+            return true;
+        }
         View clipboardView = mClipboardHistoryManager.getClipboardSuggestionView(getCurrentInputEditorInfo(), mSuggestionStripView);
         if (clipboardView != null) {
             mSuggestionStripView.setExternalSuggestionView(clipboardView, false);

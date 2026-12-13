@@ -23,6 +23,7 @@ import helium314.keyboard.latin.utils.POPUP_KEYS_NUMBER
 import helium314.keyboard.latin.utils.replaceFirst
 import helium314.keyboard.latin.utils.splitAt
 import helium314.keyboard.latin.utils.sumOf
+import helium314.keyboard.keyboard.unexpected.UnexpectedFeatureFlags
 import kotlin.math.roundToInt
 
 /**
@@ -91,6 +92,16 @@ class KeyboardParser(private val params: KeyboardParams, private val context: Co
     }
 
     private fun createRows(baseKeys: MutableList<MutableList<KeyData>>): ArrayList<ArrayList<KeyParams>> {
+        val unexpectedFlags = UnexpectedFeatureFlags.from(context)
+        if (unexpectedFlags.fKeysRow && params.mId.element.isAlphabet) {
+            val fKeyCodes = listOf(
+                KeyCode.F1, KeyCode.F2, KeyCode.F3, KeyCode.F4, KeyCode.F5, KeyCode.F6,
+                KeyCode.F7, KeyCode.F8, KeyCode.F9, KeyCode.F10, KeyCode.F11, KeyCode.F12,
+            )
+            baseKeys.add(0, fKeyCodes.mapIndexedTo(mutableListOf()) { index, code ->
+                TextKeyData(type = KeyType.FUNCTION, code = code, label = "F${index + 1}", width = 1f / 12)
+            })
+        }
         // add padding for number layouts in landscape mode (maybe do it some other way later)
         val element = params.mId.element
         if (element.isNumberLayout && element != KeyboardElement.NUMPAD
@@ -113,6 +124,17 @@ class KeyboardParser(private val params: KeyboardParams, private val context: Co
             params.baseKeys = baseKeys.flatMap { row -> row.map { it.toKeyParams(params) } }
 
         val allFunctionalKeys = LayoutParser.parseLayout(LayoutType.FUNCTIONAL, params, context)
+        allFunctionalKeys.forEach { row ->
+            row.removeAll { key ->
+                when (key.label.lowercase()) {
+                    "ctrl" -> !unexpectedFlags.ctrlKey
+                    "fn" -> !unexpectedFlags.fnKey
+                    "alt" -> !unexpectedFlags.altKey
+                    "meta" -> !unexpectedFlags.metaKey
+                    else -> false
+                }
+            }
+        }
         adjustBottomFunctionalRowAndBaseKeys(allFunctionalKeys, baseKeys)
 
         if (allFunctionalKeys.none { it.singleOrNull()?.isKeyPlaceholder() == true })

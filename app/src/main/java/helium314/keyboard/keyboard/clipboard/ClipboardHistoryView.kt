@@ -37,6 +37,7 @@ import helium314.keyboard.latin.utils.getEnabledClipboardToolbarKeys
 import helium314.keyboard.latin.utils.onClickToolbarKey
 import helium314.keyboard.latin.utils.onLongClickToolbarKey
 import helium314.keyboard.latin.utils.prefs
+import helium314.keyboard.keyboard.unexpected.UnexpectedFeatureFlags
 import helium314.keyboard.latin.utils.setToolbarButtonsActivatedStateOnPrefChange
 
 @SuppressLint("CustomViewStyleable")
@@ -54,6 +55,8 @@ class ClipboardHistoryView @JvmOverloads constructor(
 
     private lateinit var clipboardRecyclerView: ClipboardHistoryRecyclerView
     private lateinit var placeholderView: TextView
+    private lateinit var screenshotSuggestionView: TextView
+    private var activeEditorInfo: EditorInfo? = null
     private val toolbarKeys = mutableListOf<ImageButton>()
     private lateinit var clipboardAdapter: ClipboardAdapter
 
@@ -90,6 +93,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
             pinnedIconResId = pinIconId
         }
         placeholderView = findViewById(R.id.clipboard_empty_view)
+        screenshotSuggestionView = findViewById(R.id.clipboard_screenshot_suggestion)
         clipboardRecyclerView = findViewById<ClipboardHistoryRecyclerView>(R.id.clipboard_list).apply {
             val colCount = resources.getInteger(R.integer.config_clipboard_keyboard_col_count)
             layoutManager = StaggeredGridLayoutManager(colCount, StaggeredGridLayoutManager.VERTICAL)
@@ -146,6 +150,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
             keyboardActionListener: KeyboardActionListener
     ) {
         clipboardHistoryManager = historyManager
+        activeEditorInfo = editorInfo
         initialize()
         setupToolbarKeys()
         historyManager.prepareClipboardHistory()
@@ -158,12 +163,14 @@ class ClipboardHistoryView @JvmOverloads constructor(
         KeyboardTypeface.customTypeface()?.let { params.mTypeface = it }
         setupClipKey(params)
         setupBottomRowKeyboard(editorInfo, keyboardActionListener)
+        refreshScreenshotSuggestion(editorInfo)
 
         placeholderView.apply {
             KeyboardTypeface.applyToTextView(this)
             setTextColor(params.mTextColor)
             setTextSize(TypedValue.COMPLEX_UNIT_PX, params.mLabelSize.toFloat() * 2)
         }
+
         clipboardRecyclerView.apply {
             adapter = clipboardAdapter
             val keyboardWidth = ResourceUtils.getKeyboardWidth(context, settings.current)
@@ -186,6 +193,18 @@ class ClipboardHistoryView @JvmOverloads constructor(
 
         // absurd workaround so Android sets the correct color from stateList (depending on "activated")
         toolbarKeys.forEach { it.isEnabled = false; it.isEnabled = true }
+    }
+
+    fun refreshScreenshotSuggestion(editorInfo: EditorInfo? = activeEditorInfo) {
+        if (!this::screenshotSuggestionView.isInitialized || !this::clipboardHistoryManager.isInitialized)
+            return
+        val enabled = UnexpectedFeatureFlags.from(context).autoScreenshotSuggest
+                && clipboardHistoryManager.hasScreenshotSuggestion()
+        screenshotSuggestionView.isVisible = enabled
+        screenshotSuggestionView.setOnClickListener {
+            if (clipboardHistoryManager.commitScreenshotSuggestion(editorInfo))
+                screenshotSuggestionView.isGone = true
+        }
     }
 
     fun stopClipboardHistory() {

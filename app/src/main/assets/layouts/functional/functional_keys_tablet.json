@@ -31,6 +31,10 @@
       "symbols": { "$": "keyboard_state_selector", "dpadKeyEnabled": { "label": "dpad" } },
       "dpad": { "label": "symbol" }
     },
+    { "label": "ctrl", "width": 0.08 },
+    { "label": "fn", "width": 0.08 },
+    { "label": "alt", "width": 0.08 },
+    { "label": "meta", "width": 0.08 },
     { "label": "period" },
     { "$": "variation_selector",
       "default":  { "label": "emoji" },
